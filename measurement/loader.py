@@ -70,10 +70,15 @@ def load_measurement(filename, independent_variable=None, instruction_set=[], ad
     if add_metadata:
         measurement.attrs = metadata
     for operation in instruction_set:
-        measurement = operation(measurement)
+        if isinstance(operation, tuple):
+            f, kwargs = operation
+        else:
+            f = operation
+            kwargs = {}
+        measurement = f(measurement, **kwargs)
     return measurement
 
-def load_ndim_measurement(directory, dimensions_dict, datavars_dict={}, search_string='', independent_variable=None, instruction_set=[], add_metadata=True, print_flag=False):
+def load_ndim_measurement(directory, dimensions_dict={}, datavars_dict={}, search_string='', exclude_string='', independent_variable=None, instruction_set=[], add_metadata=True, print_flag=False):
     '''
     parses a directory for textfiles and stores data as a multidimensional Dataset, where each dimension is assigned based on parsing filenames according to regexp_list or via metadata contained in each data file. In addition, a list of functions can be passed to this method which act sequentially to raw data in order to process it as it gets loaded.
 
@@ -123,6 +128,10 @@ def load_ndim_measurement(directory, dimensions_dict, datavars_dict={}, search_s
             match = re.search(search_string, filename)
             if not bool(match):
                 look_at_file = False
+        if exclude_string!='':
+            match = re.search(exclude_string, filename)
+            if bool(match):
+                look_at_file = False
         if look_at_file==True:
             lookat_files.append(filename)
     if len(lookat_files)==0:
@@ -142,20 +151,27 @@ def load_ndim_measurement(directory, dimensions_dict, datavars_dict={}, search_s
             if len(match_list)==2:
                 raise ValueError('multiple matches found for regexp '+regexp+' in filename '+filename)
             else:
-                p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
-                val = float(p.search(match_list[0]).group())
+                #p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
+                #val = float(p.search(match_list[0]).group())
+                val = float(match_list[0])
                 data_vars[datavars[ii]] = val
         measurement = process.add_data_to_measurement(measurement, data_vars=data_vars)
         for operation in instruction_set:
-            measurement = operation(measurement)
+            if isinstance(operation, tuple):
+                f, kwargs = operation
+            else:
+                f = operation
+                kwargs = {}
+            measurement = f(measurement, **kwargs)
         coords = {}
         for ii, regexp in enumerate(regexp_list):
             match_list = re.findall(regexp, filename)
             if len(match_list)==2:
                 raise ValueError('multiple matches found for regexp '+regexp+' in filename '+filename)
             else:
-                p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
-                val = float(p.search(match_list[0]).group())
+                #p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
+                #val = float(p.search(match_list[0]).group())
+                val = float(match_list[0])
                 coords[dimensions[ii]] = val
         measurement = process.add_dimensional_coordinates(measurement, coords)
         measurement_list.append(measurement)

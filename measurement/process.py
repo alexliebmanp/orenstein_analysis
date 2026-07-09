@@ -12,6 +12,7 @@ import xarray as xr
 import itertools as iter
 import matplotlib.pyplot as plt
 import traceback
+from scipy.interpolate import RegularGridInterpolator
 
 def add_data_to_measurement(measurement, data_vars={}, coord_vars={}, attrs={}):
     '''
@@ -277,3 +278,167 @@ def select_around_radius(measurement, target_coordinate, neighbor_range):
     selected_data = measurement.isel(isel_dict)
     
     return selected_data
+
+def grid_linecut(ds, start_idx, segments, variables=None):
+    """
+    Extract a linecut along grid indices from an xarray Dataset.
+    
+    Parameters
+    ----------
+    ds : xr.Dataset
+        Input Dataset with 2D spatial data indexed by 'x (um)' and 'y (um)'.
+    start_idx : tuple of int
+        (x_index, y_index) starting point in index space.
+    segments : list of tuples
+        Each segment is (dx, dy, n_points) where dx and dy are the per-step
+        index increments and n_points is the number of steps.
+        e.g. [(1, -1, 20), (0, 1, 20), (-1, 0, 20)] for a 3-segment path.
+    variables : list of str, optional
+        Variable names to extract. If None, extracts all data variables.
+    
+    Returns
+    -------
+    xr.Dataset
+        Dataset with extracted values along the path, indexed by 'distance'.
+        Includes 'x' and 'y' coordinates of the path points.
+    """
+    if variables is None:
+        variables = list(ds.data_vars)
+    
+    xs = ds['x (um)'].values
+    ys = ds['y (um)'].values
+    
+    # Build index path from segments
+    x_idx, y_idx = start_idx
+    x_indices = []
+    y_indices = []
+    
+    for dx, dy, n_points in segments:
+        for i in range(n_points):
+            x_indices.append(x_idx)
+            y_indices.append(y_idx)
+            x_idx += dx
+            y_idx += dy
+    
+    x_indices = np.array(x_indices)
+    y_indices = np.array(y_indices)
+    
+    # Physical coordinates along the path
+    path_x = xs[x_indices]
+    path_y = ys[y_indices]
+    
+    # Cumulative distance along the path
+    dx = np.diff(path_x, prepend=path_x[0])
+    dy = np.diff(path_y, prepend=path_y[0])
+    distance = np.cumsum(np.sqrt(dx**2 + dy**2))
+    
+    # Extract values for each variable
+    result = xr.Dataset(coords={'distance': distance})
+    result['x'] = ('distance', path_x)
+    result['y'] = ('distance', path_y)
+    
+    for var in variables:
+        data = ds[var].values
+        result[var] = ('distance', data[y_indices, x_indices])
+    
+    result.attrs['start_idx'] = start_idx
+    result.attrs['segments'] = segments
+    
+    return result
+
+def linecut(da, linecut_dict, n_points=200):
+    """
+    Extract a linecut from an xarray DataArray along an arbitrary line.
+    
+    Parameters
+    ----------
+    da : xr.DataArray
+        Input DataArray with N-dimensional data
+    linecut_dict : dict
+        Dictionary defining the line endpoints for each dimension to cut along,
+        e.g. {'x': (0, 100), 'y': (50, 200), 'z': (0, 10)}
+        Can specify 1 to N dimensions.
+    n_points : int
+        Number of points to sample along the linecut
+    
+    Returns
+    -------
+    xr.DataArray
+        DataArray with values interpolated along the linecut,
+        indexed by 'distance' coordinate
+    """
+    
+    cut_dims = list(linecut_dict.keys())
+    
+    for dim in cut_dims:
+        if dim not in da.dims:
+            raise ValueError(f"Dimension '{dim}' not found in DataArray")
+    
+    # Create coordinate arrays along the line
+    cut_coords = {}
+    for dim in cut_dims:
+        start, end = linecut_dict[dim]
+        cut_coords[dim] = np.linspace(start, end, n_points)
+    
+    # Calculate distance along the line
+    distance_sq = sum((cut_coords[dim] - linecut_dict[dim][0])**2 for dim in cut_dims)
+    distance = np.sqrt(distance_sq)
+    
+    # Identify non-cut dimensions
+    other_dims = [dim for dim in da.dims if dim not in cut_dims]
+    
+    # Order cut_dims according to their order in da.dims
+    cut_dims_ordered = [dim for dim in da.dims if dim in cut_dims]
+    
+    if other_dims:
+        # Move cut dimensions to the end in their original order
+        reordered = da.transpose(*other_dims, *cut_dims_ordered)
+        other_shape = [reordered.sizes[dim] for dim in other_dims]
+        result_shape = other_shape + [n_points]
+        result = np.empty(result_shape)
+        
+        # Build interpolator coords in correct order
+        interp_coords = tuple(da.coords[dim].values for dim in cut_dims_ordered)
+        
+        # Iterate over all combinations of non-cut dimensions
+        for idx in np.ndindex(*other_shape):
+            data_slice = reordered.values[idx]
+            interpolator = RegularGridInterpolator(
+                interp_coords, data_slice, method='linear',
+                bounds_error=False, fill_value=np.nan
+            )
+            points = np.column_stack([cut_coords[dim] for dim in cut_dims_ordered])
+            result[idx] = interpolator(points)
+        
+        # Build output DataArray
+        coords_out = {dim: da.coords[dim] for dim in other_dims}
+        coords_out['distance'] = distance
+        
+        result_da = xr.DataArray(
+            result, 
+            dims=other_dims + ['distance'],
+            coords=coords_out,
+            name=da.name
+        )
+    else:
+        # All dimensions are being cut
+        interp_coords = tuple(da.coords[dim].values for dim in cut_dims_ordered)
+        
+        # Transpose data to match cut_dims_ordered
+        reordered = da.transpose(*cut_dims_ordered)
+        
+        interpolator = RegularGridInterpolator(
+            interp_coords, reordered.values, method='linear',
+            bounds_error=False, fill_value=np.nan
+        )
+        points = np.column_stack([cut_coords[dim] for dim in cut_dims_ordered])
+        result = interpolator(points)
+        
+        coords_out = {'distance': distance}
+        
+        result_da = xr.DataArray(result, dims=['distance'], coords=coords_out, name=da.name)
+    
+    result_da.attrs = da.attrs.copy()
+    result_da.attrs['linecut'] = linecut_dict
+    
+    return result_da

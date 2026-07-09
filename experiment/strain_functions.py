@@ -28,11 +28,20 @@ CALIBRATION_CAP = [TEMP_DUMMY, C_DUMMY]
 ##  Basic conversion between capacitance and displacement
 ##
 
-def cap_to_dl(cap):
-    return ALPHA/(cap - C_A) - D0
+def cap_to_dl(cap, alpha=ALPHA, Ca=C_A, d0=D0):
+    return alpha/(cap - Ca) - d0
 
-def dl_to_cap(dl):
-    return ALPHA/(dl + D0) + C_A
+def dl_to_cap(dl, alpha=ALPHA, Ca=C_A, d0=D0):
+    return alpha/(dl + d0) + Ca
+
+def cap_to_strain_rel(cap, cap0, l0, transmission_frac=1, alpha=ALPHA, Ca=C_A, d0=D0):
+    '''
+    Returns a relative strain from capacitance given an initial strain value.
+    '''
+    dl0 = cap_to_dl(cap0, alpha=alpha, Ca=Ca, d0=d0)
+    dl_rel = cap_to_dl(cap, alpha=alpha, Ca=Ca, d0=d0)
+    strain_rel = transmission_frac*(dl_rel - dl0)/l0
+    return strain_rel
 
 ###############################################
 ### Methods for relative strain measurement ###
@@ -77,7 +86,7 @@ def get_target_capacitance(cap_curr, temp, strain_applied_curr, strain_targ, l0,
     dl_target = dl_curr + dl_new
     cap_target = dl_to_cap(dl_target)
 
-    new_applied_strain = dl_new/l0
+    new_applied_strain = strain_applied_curr + dl_new/l0
 
     return cap_target, new_applied_strain
 

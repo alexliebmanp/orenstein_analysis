@@ -18,7 +18,7 @@ def fit_birefringence(measurement, x_var, y_var, p0=None):
     '''
     fits a corotation scan to 2theta and 4theta components.
 
-    y(x) = a1*sin(2*x + phi1) + a2*sin(4*x + phi2) + b
+    y(x) = a1*sin(2*(x + phi1)) + a2*sin(4*(x + phi2)) + b
 
     args:
         - measurement(Dataset):
@@ -58,6 +58,56 @@ def fit_birefringence(measurement, x_var, y_var, p0=None):
     off_diagonal = popt[2]*np.sin(2*popt[3]*np.pi/180)
     diagonal_var = np.sqrt((np.cos(2*popt[3]*np.pi/180)**2)*perr[2]**2 + ((2*popt[2]*np.sin(2*popt[3]*np.pi/180))**2)*(perr[3]*np.pi/180)**2) # error propagation formula
     off_diagonal_var = np.sqrt((np.sin(2*popt[3]*np.pi/180)**2)*perr[2]**2 + ((2*popt[2]*np.cos(2*popt[3]*np.pi/180))**2)*(perr[3]*np.pi/180)**2) # error propagation formula
+    data_vars[f'Diagonal Birefringence ({y_var})'] = ((), diagonal)
+    data_vars[f'Off-diagonal Birefringence ({y_var})'] = ((), off_diagonal)
+    data_vars[f'Diagonal Birefringence ({y_var}) Variance'] = ((), diagonal_var)
+    data_vars[f'Off-diagonal Birefringence ({y_var}) Variance'] = ((), off_diagonal_var)
+    coord_vars[x_var+f' ({y_var} fit)'] = xfit
+    data_vars[y_var+' (fit)'] = ((x_var+f' ({y_var} fit)'), yfit)
+    return data_vars, coord_vars, attrs
+
+def fit_birefringence_2(measurement, x_var, y_var, p0=None):
+    '''
+    fits a corotation scan to 2theta and 4theta components.
+
+    y(x) = a1*sin(2*(x + phi1)) + b
+
+    args:
+        - measurement(Dataset):
+        - x(string):
+        - y(string):
+
+    returns:
+        - data_vars:                dict of tuples (None, val) where the name is a fit parameter and val the corresponding value.
+        - coord_vars:               set to None.
+
+    *kwargs:
+        - p0:                       list of arguments
+    '''
+    x = measurement[x_var].data.flatten()
+    y = measurement[y_var].data.flatten()
+    f = lambda var, a1, phi1, b: a1*np.sin(2*(var+phi1)/180*np.pi) + b
+    if p0==None:
+        a10 = (1/2)*np.max(y)
+        phi10 = 0
+        b = (1/2)*np.max(y)
+        p0 = [a10, phi10, b]
+    popt, pcov = opt.curve_fit(f, x, y, p0=p0)
+    perr = np.sqrt(np.diag(pcov))
+    xfit = np.linspace(x[0], x[-1],1000)
+    yfit = np.asarray([f(i, *popt) for i in xfit])
+    popt = redefine_fit_angles_2(popt)
+    names = [f'Birefringence Amplitude ({y_var})', f'Birefringence Angle ({y_var})', f'Birefringence Offset ({y_var})']
+    data_vars = {}
+    coord_vars= {}
+    attrs = {}
+    for ii, name in enumerate(names):
+        data_vars[name] = ((), popt[ii])
+        data_vars[f'{name} Variance'] = ((), perr[ii])
+    diagonal = popt[0]*np.cos(2*popt[1]*np.pi/180)
+    off_diagonal = popt[0]*np.sin(2*popt[1]*np.pi/180)
+    diagonal_var = np.sqrt((np.cos(2*popt[1]*np.pi/180)**2)*perr[0]**2 + ((2*popt[0]*np.sin(2*popt[1]*np.pi/180))**2)*(perr[1]*np.pi/180)**2) # error propagation formula
+    off_diagonal_var = np.sqrt((np.sin(2*popt[1]*np.pi/180)**2)*perr[0]**2 + ((2*popt[0]*np.cos(2*popt[1]*np.pi/180))**2)*(perr[1]*np.pi/180)**2) # error propagation formula
     data_vars[f'Diagonal Birefringence ({y_var})'] = ((), diagonal)
     data_vars[f'Off-diagonal Birefringence ({y_var})'] = ((), off_diagonal)
     data_vars[f'Diagonal Birefringence ({y_var}) Variance'] = ((), diagonal_var)
@@ -291,6 +341,30 @@ def force_angles_continuous(measurement, x_var, angles_var='Birefringence Angle 
     attrs = {}
     return data_vars, coord_vars, attrs
 
+def fit_ndecays_meas(measurement, x_var, y_var, n, p0=None, bounds=None, kwargs_dict={}, method='least_squares'):
+    
+    x = measurement[x_var].data.flatten()
+    y = measurement[y_var].data.flatten()
+    opt_params, var, x_fit, y_fit, y_guess = fit_ndecays(x, y, n, p0, bounds=bounds, kwargs_dict=kwargs_dict, method=method)
+    A, tau, c = opt_params
+    var_A, var_tau, var_c = var
+    data_vars = {}
+    coord_vars= {}
+    attrs = {}
+    coord_vars[x_var+f' ({y_var} fit)'] = x_fit
+    data_vars[f'{y_var} (fit)'] = ((x_var+f' ({y_var} fit)'), y_fit)
+    data_vars[f'{y_var} (fit guess)'] = ((x_var+f' ({y_var} fit)'), y_guess)
+    for jj in range(n):
+        data_vars[f'Channel {jj} Amplitude ({y_var} fit)'] = ((), A[jj])
+        data_vars[f'Channel {jj} Amplitude Variance ({y_var} fit)'] = ((), var_A[jj])
+        data_vars[f'Channel {jj} Tau ({y_var} fit)'] = ((), tau[jj])
+        data_vars[f'Channel {jj} Tau Variance ({y_var} fit)'] = ((), var_tau[jj]) 
+    data_vars[f'Offset ({y_var} fit)'] = ((), var_c)
+    data_vars[f'Offset Variance ({y_var} fit)'] = ((), var_c)  
+    #attrs['ndecay fit params'] = opt_params
+
+    return data_vars, coord_vars, attrs
+
 ######################################
 ### Tempearture Integration ##########
 ######################################
@@ -379,7 +453,8 @@ def temp_integrate_polarization(meas, var, temp_var='Temperature (K)'):
 
 def redefine_fit_angles(params):
     '''
-    helper function for fit_birefringence(), which
+    helper function for fit_birefringence()
+    a2, phi2, a1, phi1, b
     '''
     if params[0]<0:
             params[0]=-params[0]
@@ -398,6 +473,21 @@ def redefine_fit_angles(params):
         params[3]=params[3]-180
     return params
 
+def redefine_fit_angles_2(params):
+    '''
+    helper function for fit_birefringence_2()
+    a1, phi1, b
+    '''
+    #postive amplitude 2theta
+    if params[0]<0:
+        params[0]=-params[0]
+        params[1]=params[1]+180/2
+    while params[1]<0:
+        params[1]=params[1]+180
+    while params[1]>180:
+        params[1]=params[1]-180
+    return params
+
 def make_angles_continuous(angles, direction=1):
     '''
     smooths out angles such that they are more continuous by picking equivalent angles that are nearest to last point
@@ -414,6 +504,70 @@ def make_angles_continuous(angles, direction=1):
     if direction==-1:
         new_angles = np.flip(new_angles)
     return new_angles
+
+############################################
+### Time domain decayed exponential fits ###
+############################################
+
+def fit_ndecays(x, y, n, params0=None, bounds=None, kwargs_dict={}, method='least_squares'):
+    '''
+
+    '''
+    if params0==None:
+        A0 = np.array([y[np.argmax(np.abs(y))]/n for i in range(n)])
+        tau0 = np.array([np.mean(x) for i in range(n)])
+        c0 = np.array([0])
+        params0 = np.concatenate([A0, tau0, c0])
+    if bounds==None:
+        upper_A = np.array([np.inf for i in range(n)])
+        upper_tau = np.array([np.inf for i in range(n)])
+        upper_c = np.array([np.inf])
+        lower_A = np.array([-np.inf for i in range(n)])
+        lower_tau = np.array([0 for i in range(n)])
+        lower_c = np.array([-np.inf])
+        upper_bounds=np.concatenate([upper_A, upper_tau, upper_c])
+        lower_bounds=np.concatenate([lower_A, lower_tau, lower_c])
+        bounds = (lower_bounds, upper_bounds)
+    lower_bounds, upper_bounds = bounds
+    bounds_minimize = [(lower_bounds[ii], upper_bounds[ii]) for ii in range(len(lower_bounds))]
+
+    
+    # execute fit
+    f = ff.n_decays(n)
+    if method=='least_squares':
+        res_lsq = opt.least_squares(residual_ndecays, params0, bounds=bounds, args=(x, y, f), **kwargs_dict)
+        opt_params_flattened = res_lsq.x
+        try:
+            J = res_lsq.jac
+            cov = np.linalg.inv(J.T.dot(J))*(res_lsq.fun.T @ res_lsq.fun)/ (res_lsq.fun.size - res_lsq.x.size)
+            var_flattened = np.sqrt(np.diagonal(cov))
+        except:
+            print('singular matrix found')
+            var_flattened = opt_params_flattened
+
+    # evaluate fit and guess over x
+    x_fit = np.linspace(x[0], x[-1], 1000)
+    y_fit = f(x_fit, opt_params_flattened)
+    y_guess = f(x_fit, params0)
+
+    # unflatten params for return
+    A = opt_params_flattened[0:n]
+    tau = opt_params_flattened[n:2*n]
+    c = opt_params_flattened[-1]
+    var_A = var_flattened[0:n]
+    var_tau = var_flattened[n:2*n]
+    var_c = var_flattened[-1]
+    opt_params = [A, tau, c]
+    var = [var_A, var_tau, var_c]
+
+    return opt_params, var, x_fit, y_fit, y_guess
+
+def residual_ndecays(params, x, y, f):
+    '''
+    computes residual for ndamped oscillators and 
+    '''
+    y_computed = f(x, params)
+    return np.abs(y - y_computed)
 
 ##########################################
 ### Time domain damped oscillator fits ###

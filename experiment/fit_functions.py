@@ -108,6 +108,18 @@ def get_peak_type(peak_type):
 
     return peak_function, nparams
 
+#########################
+### Exponential Decay ###
+#########################
+
+def n_decays(n):
+    '''
+    fit to f(x) = sum(A[i]*exp(-t/tau[i])) + C
+
+    where A and tau are in params
+    '''
+    return lambda x, params: np.sum([params[ii]*np.exp(-x/params[n + ii]) for ii in range(n)], axis=0) + params[-1]
+
 ########################
 ### Fourier Analysis ###
 ########################
