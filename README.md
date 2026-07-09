@@ -37,7 +37,9 @@ time delay (ps) signal 1 (V) signal 2  (V)
 ... ... ...
 ```
 
-Multidimensional datasets are built up in a directory as a set of such text files with names that specify additional coordinates. For example, a pump-probe experiment as a function of temperature might look like:
+Multidimensional datasets are built up in two ways: 
+
+1.  As a directory with a set of such text files with names that specify additional coordinates. For example, a pump-probe experiment as a function of temperature might look like:
 
 ```
 data_directory/
@@ -46,11 +48,39 @@ data_directory/
   pumpprobe_30K_100mW.dat
 ```
 
-The `loader.load_measurement()` function loads 1 dimensional data from a single text file into an xarray Dataset, while `loader.load_ndim_measurement()` searches through a directory and assembles a multidimensional Dataset, extracting and organizing other coordinates based on the filename and a few simple user inputs (future work will include ability to search metadata for other coordinates). For example, after a call to `loader.load_ndim_measurement()`, the user will have access to a data set 'signal 1 (V)' which is a function of 'time delay (ps)' and 'temperature (K)'. It is emphasized that adding additional coordinates is trivial within this framework.
+2. As a single file, ie a flattened multidimensional dataset. Then one of the tasks in the analysis phase is to `process.reshape()` the dataset from 1D to ND. This is the preferred method becuase it is simpler. This data file might look like
+
+```
+data.dat
+[METADATA]
+...
+...
+[DATA]
+time delay (ps) temperature (K) signal 1 (V) signal 2  (V)
+0  10  ...
+1  10  ...
+2  10  ...
+... ... ...
+0  20  ...
+1  20  ...
+2  20  ...
+... ... ...
+0  30  ...
+1  30  ...
+2  30  ...
+... ... ...
+```
+   
+
+The `loader.load_measurement()` function loads 1 dimensional data from a single text file into an xarray Dataset, while `loader.load_ndim_measurement()` searches through a directory and assembles a multidimensional Dataset, extracting and organizing other coordinates based on the filename and a few simple user inputs (future work will include ability to search metadata for other coordinates). The `process.reshape()` function can be used to reshape a 1D dataset into an ND dataset based on specific coordinates.
+
+For the example above, once the dataset has been turned into an 2D dataset by either method, the user will have access to a data set 'signal 1 (V)' which is a function of 'time delay (ps)' and 'temperature (K)' (for exmample). It is emphasized that adding additional coordinates is trivial within this framework.
 
 ### Workflow
 
 The intended workflow for `orenstein-analysis` reflects the underlying 1D nature of our experiments while still leaving options for post processing on multidimensional sets. A schematic of the workflow for a multidimensional dataset is as follows (works the same for 1D dataset):
+
+1. Directory source
 
 ```mermaid
 flowchart LR
@@ -68,6 +98,18 @@ In addition, the `process.add_processed()` function can be used to incoporate mo
 These three functions, `loader.load_measurement()`, `loader.load_ndim_measurement()`, and `process.add_processed()` form the core of this package and with just these functions the main power of the package can be exploited.
 
 This may be a bit confusing, but once you get the hang of it it becomes very easy to quickly add new variables to the dataset through some processing. This is at the small cost of structuring user function arguments and returns in a standard way. Following our example above, each time trace might be fit to a given functional for at each temperature and then the multidimensional Dataset will include a data variable containing the time constant as a function of temperature.
+
+2. Single file source
+
+```mermaid
+flowchart LR
+  A["data.dat"] --> B[loader.load_measurement] --> C[Dataset ds_1d\n1D data processed] --> D[process.reshape] --> E[Dataset ds\nND data] --> F[process.add_processed_nd] --> G[ds\n additional processing of ND data];
+H[instruction_set] --> B;
+I[User functions] --> |process.add_processed|H;
+J[User functions] --> F;
+```
+
+Similar considerations as for 1. apply to the 1D phase of this workflow. Example for using `process.reshape()` workflow will come soon, but in short, the syntax for that is `ds = process.reshape(ds_1d, ['time (ps)', 'temperature (K)'])` - ie, you simply tell the reshape function which variables in the 1D dataset to reshape by and it will return the multidimensional dataset. Lastly, `process.add_processed_nd()` is a generalization of the 1D version.
 
 ### Example
 
