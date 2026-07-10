@@ -95,17 +95,11 @@ def subtract_time0(meas):
 ## Fit birefringence
 ##
 
-def fit_bf(meas, var, FourTheta=True):
-    if FourTheta:
-        return process.add_processed(meas, (experiment_methods.fit_birefringence, ['Polarization Angle (deg)', var]))
-    else:
-        return process.add_processed(meas, (experiment_methods.fit_birefringence_2, ['Polarization Angle (deg)', var]))
+def fit_bf(meas, var, p0=None, FourTheta=True, fit_type='sin'):
+    return process.add_processed(meas, (experiment_methods.fit_birefringence, ['Polarization Angle (deg)', var, p0, FourTheta, fit_type]))
 
-def fit_bf_nd(meas, var, compute_vars=[], FourTheta=True):
-    if FourTheta:
-        return process.add_processed_nd(meas, (experiment_methods.fit_birefringence, ['Polarization Angle (deg)', var]), coord_vars=['Polarization Angle (deg)'], compute_vars=compute_vars)
-    else:
-        return process.add_processed_nd(meas, (experiment_methods.fit_birefringence_2, ['Polarization Angle (deg)', var]), coord_vars=['Polarization Angle (deg)'], compute_vars=compute_vars)
+def fit_bf_nd(meas, var, compute_vars=[], p0=None, FourTheta=True, fit_type='sin'):
+    return process.add_processed_nd(meas, (experiment_methods.fit_birefringence, ['Polarization Angle (deg)', var, p0, FourTheta, fit_type]), coord_vars=['Polarization Angle (deg)'], compute_vars=compute_vars)
 
 def rectangle(xmin, xmax, ymin, ymax, color='red', lw=1):
     return Rectangle((xmin, ymin), xmax-xmin, ymax-ymin, facecolor='None', edgecolor=color, linewidth=lw)

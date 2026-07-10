@@ -14,7 +14,7 @@ import scipy as sp
 import matplotlib.pyplot as plt
 import orenstein_analysis.experiment.fit_functions as ff
 
-def fit_birefringence(measurement, x_var, y_var, p0=None):
+def fit_birefringence(measurement, x_var, y_var, p0=None, FourTheta=True, fit_type='sin'):
     '''
     fits a corotation scan to 2theta and 4theta components.
 
@@ -24,6 +24,9 @@ def fit_birefringence(measurement, x_var, y_var, p0=None):
         - measurement(Dataset):
         - x(string):
         - y(string):
+        - p0:           guess
+        - FourTheta:    whether to use 4theta term or not
+        - fit_type:     whether to fit 'sin' or 'cos'
 
     returns:
         - data_vars:                dict of tuples (None, val) where the name is a fit parameter and val the corresponding value.
@@ -34,84 +37,81 @@ def fit_birefringence(measurement, x_var, y_var, p0=None):
     '''
     x = measurement[x_var].data.flatten()
     y = measurement[y_var].data.flatten()
-    f = lambda var, a2, phi2, a1, phi1, b: a1*np.sin(2*(var+phi1)/180*np.pi) + a2*np.sin(4*(var+phi2)/180*np.pi) + b
-    if p0==None:
-        a10 = (1/2)*np.max(y)
-        a20 = (1/2)*np.max(y)
-        phi10 = 0
-        phi20 = 0
-        b = (1/2)*np.max(y)
-        p0 = [a20, phi20, a10, phi10, b]
+
+    # setup fit function and guess
+    if fit_type=='sin':
+        if FourTheta==True:
+            redef_angles = redefine_fit_angles
+            f = lambda var, a2, phi2, a1, phi1, b: a1*np.sin(2*(var+phi1)/180*np.pi) + a2*np.sin(4*(var+phi2)/180*np.pi) + b
+            if p0==None:
+                a10 = (1/2)*np.max(y)
+                a20 = (1/2)*np.max(y)
+                phi10 = 0
+                phi20 = 0
+                b = (1/2)*np.max(y)
+                p0 = [a20, phi20, a10, phi10, b]
+            names = [f'4Theta Amplitude ({y_var})', f'4Theta Angle ({y_var})', f'Birefringence Amplitude ({y_var})', f'Birefringence Angle ({y_var})', f'Birefringence Offset ({y_var})']
+    if fit_type=='cos':
+        if FourTheta==True:
+            redef_angles = redefine_fit_angles
+            f = lambda var, a2, phi2, a1, phi1, b: a1*np.cos(2*(var+phi1)/180*np.pi) + a2*np.cos(4*(var+phi2)/180*np.pi) + b
+            if p0==None:
+                a10 = (1/2)*np.max(y)
+                a20 = (1/2)*np.max(y)
+                phi10 = 0
+                phi20 = 0
+                b = (1/2)*np.max(y)
+                p0 = [a20, phi20, a10, phi10, b]
+            names = [f'4Theta Amplitude ({y_var})', f'4Theta Angle ({y_var})', f'Birefringence Amplitude ({y_var})', f'Birefringence Angle ({y_var})', f'Birefringence Offset ({y_var})']
+    if fit_type=='sin':
+        if FourTheta==False:
+            redef_angles = redefine_fit_angles_2
+            f = lambda var, a1, phi1, b: a1*np.sin(2*(var+phi1)/180*np.pi) + b
+            if p0==None:
+                a10 = (1/2)*np.max(y)
+                phi10 = 0
+                b = (1/2)*np.max(y)
+                p0 = [a10, phi10, b]
+            names = [f'Birefringence Amplitude ({y_var})', f'Birefringence Angle ({y_var})', f'Birefringence Offset ({y_var})']
+    if fit_type=='cos':
+        if FourTheta==False:
+            redef_angles = redefine_fit_angles_2
+            f = lambda var, a1, phi1, b: a1*np.cos(2*(var+phi1)/180*np.pi) + b
+            if p0==None:
+                a10 = (1/2)*np.max(y)
+                phi10 = 0
+                b = (1/2)*np.max(y)
+                p0 = [a10, phi10, b]
+            names = [f'Birefringence Amplitude ({y_var})', f'Birefringence Angle ({y_var})', f'Birefringence Offset ({y_var})']
     popt, pcov = opt.curve_fit(f, x, y, p0=p0)
     perr = np.sqrt(np.diag(pcov))
     xfit = np.linspace(x[0], x[-1],1000)
     yfit = np.asarray([f(i, *popt) for i in xfit])
-    popt = redefine_fit_angles(popt)
-    names = [f'4Theta Amplitude ({y_var})', f'4Theta Angle ({y_var})', f'Birefringence Amplitude ({y_var})', f'Birefringence Angle ({y_var})', f'Birefringence Offset ({y_var})']
+    popt = redef_angles(popt)
     data_vars = {}
     coord_vars= {}
-    attrs = {}
+    attrs = {'fit_type':fit_type}
     for ii, name in enumerate(names):
         data_vars[name] = ((), popt[ii])
         data_vars[f'{name} Variance'] = ((), perr[ii])
-    diagonal = popt[2]*np.cos(2*popt[3]*np.pi/180)
-    off_diagonal = popt[2]*np.sin(2*popt[3]*np.pi/180)
-    diagonal_var = np.sqrt((np.cos(2*popt[3]*np.pi/180)**2)*perr[2]**2 + ((2*popt[2]*np.sin(2*popt[3]*np.pi/180))**2)*(perr[3]*np.pi/180)**2) # error propagation formula
-    off_diagonal_var = np.sqrt((np.sin(2*popt[3]*np.pi/180)**2)*perr[2]**2 + ((2*popt[2]*np.cos(2*popt[3]*np.pi/180))**2)*(perr[3]*np.pi/180)**2) # error propagation formula
+
+    # decompose into diagonal and off-diagonal tensor elements, which can be useful
+    if FourTheta==True:
+        idx1 = 2
+        idx2 = 3
+    elif FourTheta==False:
+        idx1 = 0
+        idx2 = 1
+    diagonal = popt[idx1]*np.cos(2*popt[idx2]*np.pi/180)
+    off_diagonal = popt[idx1]*np.sin(2*popt[idx2]*np.pi/180)
+    diagonal_var = np.sqrt((np.cos(2*popt[idx2]*np.pi/180)**2)*perr[idx1]**2 + ((2*popt[idx1]*np.sin(2*popt[idx2]*np.pi/180))**2)*(perr[idx2]*np.pi/180)**2) # error propagation formula
+    off_diagonal_var = np.sqrt((np.sin(2*popt[idx2]*np.pi/180)**2)*perr[idx1]**2 + ((2*popt[idx1]*np.cos(2*popt[idx2]*np.pi/180))**2)*(perr[idx2]*np.pi/180)**2) # error propagation formula
     data_vars[f'Diagonal Birefringence ({y_var})'] = ((), diagonal)
     data_vars[f'Off-diagonal Birefringence ({y_var})'] = ((), off_diagonal)
     data_vars[f'Diagonal Birefringence ({y_var}) Variance'] = ((), diagonal_var)
     data_vars[f'Off-diagonal Birefringence ({y_var}) Variance'] = ((), off_diagonal_var)
-    coord_vars[x_var+f' ({y_var} fit)'] = xfit
-    data_vars[y_var+' (fit)'] = ((x_var+f' ({y_var} fit)'), yfit)
-    return data_vars, coord_vars, attrs
 
-def fit_birefringence_2(measurement, x_var, y_var, p0=None):
-    '''
-    fits a corotation scan to 2theta and 4theta components.
-
-    y(x) = a1*sin(2*(x + phi1)) + b
-
-    args:
-        - measurement(Dataset):
-        - x(string):
-        - y(string):
-
-    returns:
-        - data_vars:                dict of tuples (None, val) where the name is a fit parameter and val the corresponding value.
-        - coord_vars:               set to None.
-
-    *kwargs:
-        - p0:                       list of arguments
-    '''
-    x = measurement[x_var].data.flatten()
-    y = measurement[y_var].data.flatten()
-    f = lambda var, a1, phi1, b: a1*np.sin(2*(var+phi1)/180*np.pi) + b
-    if p0==None:
-        a10 = (1/2)*np.max(y)
-        phi10 = 0
-        b = (1/2)*np.max(y)
-        p0 = [a10, phi10, b]
-    popt, pcov = opt.curve_fit(f, x, y, p0=p0)
-    perr = np.sqrt(np.diag(pcov))
-    xfit = np.linspace(x[0], x[-1],1000)
-    yfit = np.asarray([f(i, *popt) for i in xfit])
-    popt = redefine_fit_angles_2(popt)
-    names = [f'Birefringence Amplitude ({y_var})', f'Birefringence Angle ({y_var})', f'Birefringence Offset ({y_var})']
-    data_vars = {}
-    coord_vars= {}
-    attrs = {}
-    for ii, name in enumerate(names):
-        data_vars[name] = ((), popt[ii])
-        data_vars[f'{name} Variance'] = ((), perr[ii])
-    diagonal = popt[0]*np.cos(2*popt[1]*np.pi/180)
-    off_diagonal = popt[0]*np.sin(2*popt[1]*np.pi/180)
-    diagonal_var = np.sqrt((np.cos(2*popt[1]*np.pi/180)**2)*perr[0]**2 + ((2*popt[0]*np.sin(2*popt[1]*np.pi/180))**2)*(perr[1]*np.pi/180)**2) # error propagation formula
-    off_diagonal_var = np.sqrt((np.sin(2*popt[1]*np.pi/180)**2)*perr[0]**2 + ((2*popt[0]*np.cos(2*popt[1]*np.pi/180))**2)*(perr[1]*np.pi/180)**2) # error propagation formula
-    data_vars[f'Diagonal Birefringence ({y_var})'] = ((), diagonal)
-    data_vars[f'Off-diagonal Birefringence ({y_var})'] = ((), off_diagonal)
-    data_vars[f'Diagonal Birefringence ({y_var}) Variance'] = ((), diagonal_var)
-    data_vars[f'Off-diagonal Birefringence ({y_var}) Variance'] = ((), off_diagonal_var)
+    # lastly, add in the fits as variables to be viewable later
     coord_vars[x_var+f' ({y_var} fit)'] = xfit
     data_vars[y_var+' (fit)'] = ((x_var+f' ({y_var} fit)'), yfit)
     return data_vars, coord_vars, attrs
