@@ -2,6 +2,7 @@ from orenstein_analysis.measurement import loader
 from orenstein_analysis.measurement import process
 from orenstein_analysis.measurement import helper
 from orenstein_analysis.experiment import experiment_methods
+import datetime
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
@@ -110,6 +111,13 @@ fit_bf_nd_corr_strain = lambda meas: process.add_processed_nd(meas, (experiment_
 fit_bf_nd_temp_therm = lambda meas: process.add_processed_nd(meas, (experiment_methods.fit_birefringence, ['Polarization Angle (deg)', 'Demod 3 x (corr) T integrated']), coord_vars=['Polarization Angle (deg)'])
 fit_bf_nd_temp_strain = lambda meas: process.add_processed_nd(meas, (experiment_methods.fit_birefringence, ['Polarization Angle (deg)', 'Demod 1 x (corr) T integrated']), coord_vars=['Polarization Angle (deg)'])
 
+##
+## Pump-probe polarization grid
+##
+
+def fit_pumpprobe_grid_nd(meas, var, compute_vars=[], p0=None, fit_type='sin', n_fit=181, tie=None, fix=None):
+    return process.add_processed_nd(meas, (experiment_methods.fit_pumpprobe_grid, ['Probe Polarization Angle (deg)', 'Pump Polarization Angle (deg)', var, p0, fit_type, n_fit, tie, fix]), coord_vars=['Probe Polarization Angle (deg)', 'Pump Polarization Angle (deg)'], compute_vars=compute_vars)
+
 ###
 ### FFT
 ###
@@ -137,6 +145,31 @@ def fit_ndecays_nd(meas, y_var, n, p0=None, bounds=None, kwargs_dict={}, x_var='
     meas = meas.copy()
     return process.add_processed_nd(meas, (experiment_methods.fit_ndecays_meas, [x_var, y_var, n, p0, bounds, kwargs_dict]), [x_var], compute_vars)
 
+###
+### Plotting
+###
+
+def plot_cmap_hist(da, cmap, vlims, ax, n_bins=60, xlabel=None, ylabel='Pixel counts'):
+    '''
+    plot histogram with given cmap
+
+    args:
+        - da: DataArray of variable to plot
+        - cmap: cmap to use
+        - vlims: (vmin, vmax)
+        - n_bins
+        - ax: axis to plot on
+
+    '''
+    if xlabel==None:
+        xlabel=da.name
+    bin_edges = np.linspace(vlims[0], vlims[1], n_bins + 1)
+    hist, edges = np.histogram(da.values, bins=bin_edges)
+    bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
+    cfunc, sm = helper.colormap_generator(vlims[0], vlims[1], cmap=cmap, cmap_frac=0)
+    for jj in range(len(hist)):
+        ax.bar(bin_centers[jj], hist[jj], width=bin_edges[jj+1] - bin_edges[jj], align='center', color=cfunc(bin_centers[jj]))
+    ax.set(xlabel=xlabel, ylabel=ylabel, xlim=(vlims[0], vlims[1]))
 
 ###
 ### Other
@@ -150,7 +183,6 @@ def power_to_fluence(power, spot_size=5/10000, pulse_freq=300*1000):
     fluence = 1e6*energy/(np.pi*(spot_size/2)**2) # uJ/cm^2
     return fluence
 
-
 def parse_datetime_to_seconds(dt_str):
     for fmt in ('%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M:%S'):
         try:
@@ -161,11 +193,6 @@ def parse_datetime_to_seconds(dt_str):
         except ValueError:
             continue
     raise ValueError(f"Time data '{dt_str}' does not match expected formats.")
-
-
-###
-### Other
-###
 
 def process_time_scan(meas, compute_vars=['Time Delay (ps)']):
     meas['reflectivity'] = meas['Demod 2 r'].mean('Polarization Angle (deg)')

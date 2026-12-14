@@ -115,6 +115,7 @@ def add_processed_nd(measurement, function_set, coord_vars=[], compute_vars=[]):
             coords_dict = {}
             for ii, coord in enumerate(compute_vars):
                 coords_dict[coord] = vals[ii]
+            #print(coords_dict)
             sub_measurement = measurement.sel(coords_dict)
             sub_measurement.drop_vars(coord_vars)
             modified_measurement = add_processed(sub_measurement, function_set)

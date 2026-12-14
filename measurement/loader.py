@@ -151,9 +151,9 @@ def load_ndim_measurement(directory, dimensions_dict={}, datavars_dict={}, searc
             if len(match_list)==2:
                 raise ValueError('multiple matches found for regexp '+regexp+' in filename '+filename)
             else:
-                #p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
-                #val = float(p.search(match_list[0]).group())
-                val = float(match_list[0])
+                p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
+                val = float(p.search(match_list[0]).group())
+                #val = float(match_list[0])
                 data_vars[datavars[ii]] = val
         measurement = process.add_data_to_measurement(measurement, data_vars=data_vars)
         for operation in instruction_set:
@@ -169,9 +169,9 @@ def load_ndim_measurement(directory, dimensions_dict={}, datavars_dict={}, searc
             if len(match_list)==2:
                 raise ValueError('multiple matches found for regexp '+regexp+' in filename '+filename)
             else:
-                #p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
-                #val = float(p.search(match_list[0]).group())
-                val = float(match_list[0])
+                p = re.compile('-?[0-9]+[\.]?[0-9]*') # matches arbitrary decimal value
+                val = float(p.search(match_list[0]).group())
+                #val = float(match_list[0])
                 coords[dimensions[ii]] = val
         measurement = process.add_dimensional_coordinates(measurement, coords)
         measurement_list.append(measurement)

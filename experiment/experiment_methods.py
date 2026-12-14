@@ -13,6 +13,8 @@ import scipy.signal as sig
 import scipy as sp
 import matplotlib.pyplot as plt
 import orenstein_analysis.experiment.fit_functions as ff
+from itertools import product
+import warnings
 
 def fit_birefringence(measurement, x_var, y_var, p0=None, FourTheta=True, fit_type='sin'):
     '''
@@ -364,6 +366,248 @@ def fit_ndecays_meas(measurement, x_var, y_var, n, p0=None, bounds=None, kwargs_
     #attrs['ndecay fit params'] = opt_params
 
     return data_vars, coord_vars, attrs
+
+###################################
+### Pump-probe polarizaton grid ###
+###################################
+
+AMPS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
+ANGLES = ['phi_A1', 'phi_B1', 'phi_A2', 'phi_B2', 'phi_C2']
+PARAMS = AMPS + ANGLES
+
+# harmonic of each angle (2 = 2theta, 4 = 4theta) and the amplitudes it multiplies
+ANGLE_TERMS = {
+    'phi_A1': (2, ['A1', 'A2']),
+    'phi_B1': (4, ['B1', 'B2']),
+    'phi_A2': (2, ['A2']),
+    'phi_B2': (2, ['B2']),
+    'phi_C2': (2, ['C2']),
+}
+SIGN_PRIORITY = ['A1', 'B1', 'A2', 'B2', 'C2']
+
+def _model(x1, x2, p, trig):
+    deg = np.pi / 180
+    s = lambda n, x, phi: trig(n*(x - phi)*deg)
+    tA1 = s(2, x1, p['phi_A1'])
+    tB1 = s(4, x1, p['phi_B1'])
+    return (p['A1']*tA1 + p['B1']*tB1
+            + p['A2']*tA1*s(2, x2, p['phi_A2'])
+            + p['B2']*tB1*s(2, x2, p['phi_B2'])
+            + p['C1'] + p['C2']*s(2, x2, p['phi_C2']))
+
+def _resolve(name, tie):
+    '''follow a chain of ties to the parameter that is actually fitted'''
+    seen = set()
+    while name in tie:
+        if name in seen:
+            raise ValueError(f'circular tie involving {name}')
+        seen.add(name)
+        name = tie[name]
+    return name
+
+def _canonicalize(p, groups, fix):
+    '''
+    Use the exact symmetries of the model (phase shifts that flip amplitude signs)
+    to make amplitudes positive in the order SIGN_PRIORITY, respecting ties and fixes.
+    The fitted curve is unchanged.
+    '''
+    knobs = []
+    for root, members in groups.items():
+        if root in fix:
+            continue                                   # fixed angles can't be shifted
+        harmonics = {ANGLE_TERMS[a][0] for a in members}
+        if harmonics == {4}:
+            shift, active = 45, members                # 45 deg flips 4theta terms
+        else:
+            shift = 90                                 # 90 deg flips 2theta terms, leaves 4theta alone
+            active = [a for a in members if ANGLE_TERMS[a][0] == 2]
+        flips = set()
+        for a in active:
+            for amp in ANGLE_TERMS[a][1]:
+                flips ^= {amp}                         # an amplitude flipped twice is unchanged
+        if any(fix.get(amp, 0) != 0 for amp in flips):
+            continue                                   # can't flip a fixed nonzero amplitude
+        knobs.append((members, shift, flips))
+
+    best, best_score = None, None
+    for combo in product([0, 1], repeat=len(knobs)):
+        q = dict(p)
+        for use, (members, shift, flips) in zip(combo, knobs):
+            if use:
+                for a in members:
+                    q[a] += shift
+                for amp in flips:
+                    q[amp] = -q[amp]
+        score = tuple(q[a] >= 0 for a in SIGN_PRIORITY)
+        if best_score is None or score > best_score:
+            best, best_score = q, score
+
+    # wrap free angles into their natural period
+    for root, members in groups.items():
+        if root in fix:
+            continue
+        period = 90 if {ANGLE_TERMS[a][0] for a in members} == {4} else 180
+        for a in members:
+            best[a] = np.mod(best[a], period)
+    return best
+
+def _grid(x, n):
+    '''evenly spaced points spanning the finite values of x, or all NaN if there are none'''
+    x = x[np.isfinite(x)]
+    if x.size == 0:
+        return np.full(n, np.nan)
+    return np.linspace(x.min(), x.max(), n)
+
+def fit_pumpprobe_grid(measurement, x1_var, x2_var, y_var, p0=None, fit_type='sin',
+                       n_fit=181, tie=None, fix=None, maxfev=10000):
+    '''
+    fits a pump-probe polarization grid scan to
+    y(x1, x2) = A1*f(2*(x1-phi_A1)) + B1*f(4*(x1-phi_B1))
+              + A2*f(2*(x1-phi_A1))*f(2*(x2-phi_A2))
+              + B2*f(4*(x1-phi_B1))*f(2*(x2-phi_B2))
+              + C1 + C2*f(2*(x2-phi_C2))
+    where f is sin or cos depending on fit_type, and angles are in degrees.
+    x1 is the probe angle and x2 the pump angle.
+
+    Canonical output: amplitudes made positive in the order A1, B1, A2, B2, C2 as far as
+    the constraints allow (all of them if unconstrained). C1 keeps its sign.
+    phi_B1 in [0, 90); other free angles in [0, 180).
+
+    If the fit fails, all parameters, errors, and the fitted surface are NaN, and
+    'Fit Success' is False. Invalid tie/fix arguments still raise an error.
+
+    args:
+        - measurement(Dataset):
+        - x1_var(string):  name of probe angle variable
+        - x2_var(string):  name of pump angle variable
+        - y_var(string):   name of signal variable
+        - p0(dict):        initial guesses by name, e.g. {'A1': 1e-4, 'phi_A1': 30}
+        - fit_type:        whether to fit 'sin' or 'cos'
+        - n_fit:           number of points along each axis of the fitted surface
+        - tie(dict):       angle constraints, e.g. {'phi_A2': 'phi_C2'} sets phi_A2 = phi_C2
+        - fix(dict):       fixed parameter values, e.g. {'B1': 0, 'B2': 0}
+        - maxfev:          maximum number of function evaluations for curve_fit
+
+    returns:
+        - data_vars:   fit parameters, their errors, fit success flag, and the fitted surface
+        - coord_vars:  fine-grid coordinates for the fitted surface
+        - attrs:       dict with fit_type, constraints, and fit message
+    '''
+    # --- validate constraints (user errors should still raise) ---
+    tie = dict(tie or {})
+    fix = dict(fix or {})
+    for k, v in tie.items():
+        if k not in ANGLES or v not in ANGLES:
+            raise ValueError(f'tie only supports angles {ANGLES}, got {k}: {v}')
+    for k in fix:
+        if k not in PARAMS:
+            raise ValueError(f'unknown parameter {k}')
+        if k in tie:
+            raise ValueError(f'{k} is both tied and fixed')
+
+    groups = {}
+    for a in ANGLES:
+        groups.setdefault(_resolve(a, tie), []).append(a)
+
+    for root, members in groups.items():
+        if root in fix:
+            continue
+        amps = {amp for a in members for amp in ANGLE_TERMS[a][1]}
+        if all(fix.get(amp) == 0 for amp in amps):
+            fix[root] = 0
+
+    free = [k for k in PARAMS if k not in fix and k not in tie]
+
+    def expand(vals):
+        d = dict(zip(free, vals))
+        d.update(fix)
+        for name in tie:
+            d[name] = d[_resolve(name, tie)]
+        return d
+
+    trig = np.sin if fit_type == 'sin' else np.cos
+
+    # --- data ---
+    x1, x2, y = xr.broadcast(measurement[x1_var], measurement[x2_var], measurement[y_var])
+    x1, x2, y = x1.data.flatten(), x2.data.flatten(), y.data.flatten()
+
+    # fit grid comes from the coordinates, so its shape doesn't depend on whether the fit works
+    x1fit = _grid(x1, n_fit)
+    x2fit = _grid(x2, n_fit)
+
+    mask = np.isfinite(x1) & np.isfinite(x2) & np.isfinite(y)
+    x1, x2, y = x1[mask], x2[mask], y[mask]
+
+    # --- fit, falling back to NaN on failure ---
+    p = {k: np.nan for k in PARAMS}
+    err = {k: np.nan for k in PARAMS}
+    success = False
+    try:
+        if y.size < len(free):
+            raise ValueError(f'only {y.size} finite data points for {len(free)} free parameters')
+
+        f = lambda X, *vals: _model(X[0], X[1], expand(vals), trig)
+
+        amp = (1/2)*(np.max(y) - np.min(y))
+        guess = {k: amp for k in AMPS}
+        guess['C1'] = np.mean(y)
+        guess.update({k: 0 for k in ANGLES})
+        guess.update(p0 or {})
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always', opt.OptimizeWarning)
+            popt, pcov = opt.curve_fit(f, (x1, x2), y, p0=[guess[k] for k in free],
+                                       maxfev=maxfev)
+
+        if not np.all(np.isfinite(popt)):
+            raise RuntimeError('fit returned non-finite parameters')
+
+        # if the covariance couldn't be estimated, keep the parameters but set errors to NaN
+        with np.errstate(invalid='ignore'):
+            perr = np.sqrt(np.diag(pcov))
+        perr = np.where(np.isfinite(perr), perr, np.nan)
+
+        err = dict(zip(free, perr))
+        err.update({k: 0.0 for k in fix})
+        for name in tie:
+            err[name] = err[_resolve(name, tie)]
+
+        p = _canonicalize(expand(popt), groups, fix)
+        success = True
+        message = '; '.join(str(w.message) for w in caught) or 'ok'
+
+    except (RuntimeError, ValueError, TypeError, np.linalg.LinAlgError) as e:
+        message = f'{type(e).__name__}: {e}'
+        warnings.warn(f'fit failed for {y_var}: {message}')
+
+    # --- output ---
+    data_vars = {}
+    coord_vars = {}
+    attrs = {'fit_type': fit_type, 'tie': str(tie), 'fix': str(fix), 'fit_message': message}
+
+    for name in PARAMS:
+        data_vars[f'{name} ({y_var})'] = ((), p[name])
+        data_vars[f'{name} ({y_var}) Variance'] = ((), err[name])
+    data_vars[f'Fit Success ({y_var})'] = ((), success)
+
+    # NaN parameters give a NaN surface automatically
+    X1fit, X2fit = np.meshgrid(x1fit, x2fit, indexing='ij')
+    yfit = _model(X1fit, X2fit, p, trig)
+
+    x1_fit_name = x1_var + f' ({y_var} fit)'
+    x2_fit_name = x2_var + f' ({y_var} fit)'
+    coord_vars[x1_fit_name] = x1fit
+    coord_vars[x2_fit_name] = x2fit
+
+    dims = measurement[y_var].dims
+    if x1_var in dims and x2_var in dims and dims.index(x2_var) < dims.index(x1_var):
+        data_vars[y_var + ' (fit)'] = ((x2_fit_name, x1_fit_name), yfit.T)
+    else:
+        data_vars[y_var + ' (fit)'] = ((x1_fit_name, x2_fit_name), yfit)
+
+    return data_vars, coord_vars, attrs
+
+
 
 ######################################
 ### Tempearture Integration ##########
